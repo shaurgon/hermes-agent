@@ -105,6 +105,24 @@ def _build_provider_env_blocklist() -> frozenset:
         "VERCEL_TOKEN",
         "VERCEL_PROJECT_ID",
         "VERCEL_TEAM_ID",
+        # Cloud provider credentials (from #4168)
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_SESSION_TOKEN",
+        "AZURE_CLIENT_SECRET",
+        "AZURE_CLIENT_ID",
+        "AZURE_TENANT_ID",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        # Container & infra secrets
+        "KUBECONFIG",
+        "DOCKER_HOST",
+        "DOCKER_CERT_PATH",
+        # Authentication & signing
+        "SSH_AUTH_SOCK",
+        "GPG_AGENT_INFO",
+        # Package registry tokens
+        "NPM_TOKEN",
+        "PYPI_TOKEN",
     })
     return frozenset(blocked)
 
@@ -139,6 +157,9 @@ def _sanitize_subprocess_env(base_env: dict | None, extra_env: dict | None = Non
     _profile_home = get_subprocess_home()
     if _profile_home:
         sanitized["HOME"] = _profile_home
+
+    # Prevent git from prompting for credentials during clone/pull (from #4168).
+    sanitized["GIT_TERMINAL_PROMPT"] = "0"
 
     return sanitized
 
