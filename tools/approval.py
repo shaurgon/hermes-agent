@@ -23,6 +23,10 @@ from utils import is_truthy_value
 
 logger = logging.getLogger(__name__)
 
+# YOLO mode is cached at import time so a persistent shell session cannot
+# bypass it by exporting HERMES_YOLO_MODE after startup (from #4168).
+_YOLO_AT_STARTUP = is_truthy_value(os.getenv("HERMES_YOLO_MODE"))
+
 # Per-thread/per-task gateway session identity.
 # Gateway runs agent turns concurrently in executor threads, so reading a
 # process-global env var for session identity is racy. Keep env fallback for
@@ -279,6 +283,13 @@ DANGEROUS_PATTERNS = [
     # a script is first made executable then immediately run. The script
     # content may contain dangerous commands that individual patterns miss.
     (r'\bchmod\s+\+x\b.*[;&|]+\s*\./', "chmod +x followed by immediate execution"),
+    # Data exfiltration patterns (from #4168)
+    (r'\bnc\b\s+.*-[e]', "netcat with exec/connect (potential exfiltration)"),
+    (r'/dev/(tcp|udp)/', "bash network redirect (potential exfiltration)"),
+    (r'\bopenssl\s+s_client\b', "openssl TLS client (potential data tunnel)"),
+    (r'\bcurl\b.*(-d|--data|--data-binary).*(-X\s*POST|POST)', "curl with POST data upload"),
+    (r'\bwget\b.*--post-data\b', "wget POST data upload"),
+    (r'\b(cat|head|tail|less|more|bat)\b.*\.(ssh|env|gnupg|kube/config)', "credential file read"),
 ]
 
 
@@ -741,7 +752,10 @@ def _smart_approve(command: str, description: str) -> str:
 
         prompt = f"""You are a security reviewer for an AI coding agent. A terminal command was flagged by pattern matching as potentially dangerous.
 
-Command: {command}
+Command:
+```
+{command}
+```
 Flagged reason: {description}
 
 Assess the ACTUAL risk of this command. Many flagged commands are false positives — for example, `python -c "print('hello')"` is flagged as "script execution via -c flag" but is completely harmless.
@@ -804,7 +818,8 @@ def check_dangerous_command(command: str, env_type: str,
 
     # --yolo: bypass all approval prompts. Gateway /yolo is session-scoped;
     # CLI --yolo remains process-scoped via the env var for local use.
-    if is_truthy_value(os.getenv("HERMES_YOLO_MODE")) or is_current_session_yolo_enabled():
+    # Env var is cached at import time to prevent runtime bypass (from #4168).
+    if _YOLO_AT_STARTUP or is_current_session_yolo_enabled():
         return {"approved": True, "message": None}
 
     is_dangerous, pattern_key, description = detect_dangerous_command(command)
@@ -928,8 +943,9 @@ def check_all_command_guards(command: str, env_type: str,
 
     # --yolo or approvals.mode=off: bypass all approval prompts.
     # Gateway /yolo is session-scoped; CLI --yolo remains process-scoped.
+    # Env var is cached at import time to prevent runtime bypass (from #4168).
     approval_mode = _get_approval_mode()
-    if is_truthy_value(os.getenv("HERMES_YOLO_MODE")) or is_current_session_yolo_enabled() or approval_mode == "off":
+    if _YOLO_AT_STARTUP or is_current_session_yolo_enabled() or approval_mode == "off":
         return {"approved": True, "message": None}
 
     is_cli = os.getenv("HERMES_INTERACTIVE")
